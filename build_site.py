@@ -126,9 +126,9 @@ def deck_row_html(deck, b64_img):
 
 
 def generate_html(rows_html, pbe=False):
-    title = "TFT 추천 PBE 덱 | 시즌 17" if pbe else "TFT 추천 메타 덱 | 시즌 17"
+    title = "TFT 추천 PBE 덱 | 시즌 18" if pbe else "TFT 추천 메타 덱 | 시즌 18"
     h1_text = "TFT 추천 PBE 덱" if pbe else "TFT 추천 메타 덱"
-    sub_text = "lolchess.gg PBE 기반 · 시즌 17" if pbe else "lolchess.gg 기반 · 시즌 17 · v17.2b"
+    sub_text = "lolchess.gg PBE 기반 · 시즌 18" if pbe else "lolchess.gg 기반 · 시즌 18 · v18.6"
     src_url = "https://lolchess.gg/meta?pbe=true" if pbe else "https://lolchess.gg/meta"
     nav_meta_cls = "nav-tab" if pbe else "nav-tab active"
     nav_pbe_cls = "nav-tab active" if pbe else "nav-tab"

@@ -2,7 +2,7 @@
 Scrape all deck data from lolchess.gg/meta and /meta?pbe=true.
 Data is extracted from NEXT_DATA JSON (no browser needed for most data).
 """
-import requests, json, re, os
+import requests, json, re, os, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 headers = {
@@ -13,6 +13,38 @@ headers = {
 os.makedirs("data", exist_ok=True)
 
 
+def fetch_page(url, timeout=30, retries=3):
+    """GET with retries. Raises RuntimeError with context on failure."""
+    last_err = None
+    for attempt in range(1, retries + 1):
+        try:
+            r = requests.get(url, headers=headers, timeout=timeout)
+            r.raise_for_status()
+            return r
+        except requests.RequestException as e:
+            last_err = e
+            print(f"  [fetch] attempt {attempt}/{retries} failed for {url}: {e}")
+            if attempt < retries:
+                time.sleep(5 * attempt)
+    raise RuntimeError(f"GET {url} failed after {retries} attempts: {last_err}")
+
+
+def extract_next_data(html, url):
+    """Parse __NEXT_DATA__ JSON. Raises RuntimeError with diagnostics on failure."""
+    match = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', html, re.DOTALL)
+    if not match:
+        title = re.search(r"<title>(.*?)</title>", html, re.DOTALL)
+        title = title.group(1).strip()[:120] if title else "?"
+        raise RuntimeError(
+            f"__NEXT_DATA__ not found in {url} (bytes={len(html)}, title={title!r}). "
+            "The page structure may have changed or the request was blocked."
+        )
+    try:
+        return json.loads(match.group(1))
+    except json.JSONDecodeError as e:
+        raise RuntimeError(f"__NEXT_DATA__ JSON parse failed for {url}: {e}")
+
+
 def scrape_meta(pbe=False):
     label = "PBE" if pbe else "메타"
     meta_url = "https://lolchess.gg/meta" + ("?pbe=true" if pbe else "")
@@ -20,10 +52,15 @@ def scrape_meta(pbe=False):
 
     print(f"\n{'='*50}")
     print(f"Fetching {label} meta page: {meta_url}")
-    r = requests.get(meta_url, headers=headers, timeout=30)
-    match = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', r.text, re.DOTALL)
-    meta_next = json.loads(match.group(1))
-    queries = meta_next['props']['pageProps']['dehydratedState']['queries']
+    r = fetch_page(meta_url)
+    meta_next = extract_next_data(r.text, meta_url)
+    try:
+        queries = meta_next['props']['pageProps']['dehydratedState']['queries']
+    except KeyError as e:
+        raise RuntimeError(f"dehydratedState.queries missing in {meta_url}: {e}")
+    if len(queries) < 4:
+        keys = [q.get('queryKey') for q in queries]
+        raise RuntimeError(f"expected >=4 queries in {meta_url}, got {len(queries)}: {keys}")
 
     champ_refs = {c['key']: c for c in queries[0]['state']['data']['champions']}
     trait_refs = {t['key']: t for t in queries[1]['state']['data']['traits']}
@@ -37,12 +74,14 @@ def scrape_meta(pbe=False):
     # Fetch augment refs from first guide page
     print("Fetching augment refs from guide page...")
     guide_url_0 = f"https://lolchess.gg/builder/guide/{all_guide_decks[0]['teamBuilderKey']}?type=guide"
-    r2 = requests.get(guide_url_0, headers=headers, timeout=30)
-    match2 = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', r2.text, re.DOTALL)
-    guide_next = json.loads(match2.group(1))
-    guide_queries = guide_next['props']['pageProps']['dehydratedState']['queries']
-    refs = guide_queries[1]['state']['data']['refs']
-    aug_refs = {a['key']: a for a in refs['augments']}
+    r2 = fetch_page(guide_url_0)
+    guide_next = extract_next_data(r2.text, guide_url_0)
+    try:
+        guide_queries = guide_next['props']['pageProps']['dehydratedState']['queries']
+        refs = guide_queries[1]['state']['data']['refs']
+        aug_refs = {a['key']: a for a in refs['augments']}
+    except (KeyError, IndexError) as e:
+        raise RuntimeError(f"augment refs missing in {guide_url_0}: {e}")
     print(f"Loaded {len(aug_refs)} augment refs")
 
     # PBE includes all decks; regular skips first (유물별 챔피언 요약)
@@ -154,13 +193,10 @@ def scrape_meta(pbe=False):
 
     def fetch_lv5_champs(deck, champ_refs, headers):
         try:
-            r = requests.get(deck['guide_url'], headers=headers, timeout=30)
-            match = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', r.text, re.DOTALL)
-            if not match:
-                return deck['key'], []
-            data = json.loads(match.group(1))
+            r = fetch_page(deck['guide_url'], retries=2)
+            data = extract_next_data(r.text, deck['guide_url'])
             queries = data['props']['pageProps']['dehydratedState']['queries']
-            lv5 = queries[0]['state']['data'].get('lv5TeamBuilder', {})
+            lv5 = queries[0]['state']['data'].get('lv5TeamBuilder', {}) if queries else {}
             champs = []
             for slot in lv5.get('slots', []):
                 champ_key = slot.get('champion')
