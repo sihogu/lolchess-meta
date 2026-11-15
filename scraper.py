@@ -161,8 +161,13 @@ def scrape_meta(pbe=False):
     item_refs = {i['key']: i for i in item_refs_list}
 
     guide_data = queries[3]['state']['data']
-    all_guide_decks = guide_data['guideDecks']
+    all_guide_decks = guide_data.get('guideDecks') or []
     print(f"Found {len(all_guide_decks)} guide decks")
+    if not all_guide_decks:
+        print(f"No {label} guide decks available; saving empty list to {output_file}")
+        with open(output_file, 'w', encoding='utf-8') as f:
+            json.dump([], f)
+        return []
 
     # Fetch augment refs from first guide page
     print("Fetching augment refs from guide page...")
@@ -335,7 +340,13 @@ def scrape_meta(pbe=False):
 decks_regular = scrape_meta(pbe=False)
 decks_pbe = scrape_meta(pbe=True)
 
-print(f"\n=== Sample 메타 deck: {decks_regular[0]['name']} ===")
-print(f"Guide URL: {decks_regular[0]['guide_url']}")
-print(f"\n=== Sample PBE deck: {decks_pbe[0]['name']} ===")
-print(f"Guide URL: {decks_pbe[0]['guide_url']}")
+if decks_regular:
+    print(f"\n=== Sample 메타 deck: {decks_regular[0]['name']} ===")
+    print(f"Guide URL: {decks_regular[0]['guide_url']}")
+else:
+    print("\n=== No 메타 decks ===")
+if decks_pbe:
+    print(f"\n=== Sample PBE deck: {decks_pbe[0]['name']} ===")
+    print(f"Guide URL: {decks_pbe[0]['guide_url']}")
+else:
+    print("\n=== No PBE decks ===")
