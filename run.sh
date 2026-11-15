@@ -3,7 +3,7 @@ set -e
 cd "$(dirname "$0")"
 
 echo "=== [1/2] 크롤링 시작 ==="
-uv run --with requests python3 scraper.py
+uv run --with requests --with curl-cffi python3 scraper.py
 
 echo ""
 echo "=== [2/2] 사이트 빌드 시작 ==="

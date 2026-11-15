@@ -2,31 +2,121 @@
 Scrape all deck data from lolchess.gg/meta and /meta?pbe=true.
 Data is extracted from NEXT_DATA JSON (no browser needed for most data).
 """
-import requests, json, re, os, time
+import requests, json, re, os, time, threading, atexit
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 headers = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-    "Accept-Language": "ko-KR,ko;q=0.9"
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.8",
+    "Cache-Control": "no-cache",
+    "Upgrade-Insecure-Requests": "1",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "none",
+    "Sec-Fetch-User": "?1",
 }
 
 os.makedirs("data", exist_ok=True)
 
+# Shared headless browser for the playwright fallback (main thread only).
+_pw = None
 
-def fetch_page(url, timeout=30, retries=3):
-    """GET with retries. Raises RuntimeError with context on failure."""
-    last_err = None
+
+def _fetch_requests(url, timeout):
+    r = requests.get(url, headers=headers, timeout=timeout)
+    r.raise_for_status()
+    return r.text
+
+
+def _fetch_curl_cffi(url, timeout):
+    from curl_cffi import requests as crequests
+    r = crequests.get(url, headers={"Accept-Language": "ko-KR,ko;q=0.9"},
+                      impersonate="chrome", timeout=timeout)
+    if r.status_code != 200:
+        raise RuntimeError(f"status={r.status_code}")
+    return r.text
+
+
+def _fetch_playwright(url, timeout):
+    global _pw
+    if threading.current_thread() is not threading.main_thread():
+        raise RuntimeError("playwright fetch requires the main thread")
+    if _pw is None:
+        from playwright.sync_api import sync_playwright
+        p = sync_playwright().start()
+        _pw = (p, p.chromium.launch(headless=True))
+    _, browser = _pw
+    page = browser.new_page(user_agent=headers["User-Agent"],
+                            extra_http_headers={"Accept-Language": headers["Accept-Language"]})
+    try:
+        resp = page.goto(url, wait_until="domcontentloaded", timeout=timeout * 1000)
+        status = resp.status if resp else None
+        if status != 200:
+            raise RuntimeError(f"status={status}")
+        return page.content()
+    finally:
+        page.close()
+
+
+def _close_playwright():
+    global _pw
+    if _pw is not None:
+        p, browser = _pw
+        browser.close()
+        p.stop()
+        _pw = None
+
+
+atexit.register(_close_playwright)
+
+
+def fetch_page(url, timeout=30, retries=2, allow_browser=True):
+    """Fetch HTML, falling back to browser-level clients on 403/blocked.
+
+    Tries plain requests, then curl_cffi (Chrome TLS impersonation), then a
+    real headless Chromium. Records the winning method on fetch_page.last_method.
+    Raises RuntimeError with context when every method fails.
+    """
+    errors = []
     for attempt in range(1, retries + 1):
         try:
-            r = requests.get(url, headers=headers, timeout=timeout)
-            r.raise_for_status()
-            return r
+            fetch_page.last_method = "requests"
+            return _fetch_requests(url, timeout)
+        except requests.HTTPError as e:
+            status = e.response.status_code if e.response is not None else None
+            errors.append(f"requests: {e}")
+            if status in (403, 404):
+                break  # not retryable; try the next method
+            print(f"  [fetch] requests attempt {attempt}/{retries} failed for {url}: {e}")
+            time.sleep(3 * attempt)
         except requests.RequestException as e:
-            last_err = e
-            print(f"  [fetch] attempt {attempt}/{retries} failed for {url}: {e}")
-            if attempt < retries:
-                time.sleep(5 * attempt)
-    raise RuntimeError(f"GET {url} failed after {retries} attempts: {last_err}")
+            errors.append(f"requests: {e}")
+            print(f"  [fetch] requests attempt {attempt}/{retries} failed for {url}: {e}")
+            time.sleep(3 * attempt)
+    try:
+        fetch_page.last_method = "curl_cffi"
+        text = _fetch_curl_cffi(url, timeout)
+        print(f"  [fetch] {url} via curl_cffi")
+        return text
+    except ImportError:
+        errors.append("curl_cffi: not installed")
+    except Exception as e:
+        errors.append(f"curl_cffi: {e}")
+    if allow_browser:
+        try:
+            fetch_page.last_method = "playwright"
+            text = _fetch_playwright(url, timeout)
+            print(f"  [fetch] {url} via playwright")
+            return text
+        except Exception as e:
+            errors.append(f"playwright: {e}")
+    else:
+        errors.append("playwright: skipped (worker thread)")
+    raise RuntimeError(f"GET {url} failed ({'; '.join(errors)})")
+
+
+fetch_page.last_method = "requests"
 
 
 def extract_next_data(html, url):
@@ -52,8 +142,11 @@ def scrape_meta(pbe=False):
 
     print(f"\n{'='*50}")
     print(f"Fetching {label} meta page: {meta_url}")
-    r = fetch_page(meta_url)
-    meta_next = extract_next_data(r.text, meta_url)
+    html = fetch_page(meta_url)
+    browser_mode = (fetch_page.last_method == "playwright")
+    if browser_mode:
+        print("  [fetch] plain HTTP blocked; using headless browser for this run")
+    meta_next = extract_next_data(html, meta_url)
     try:
         queries = meta_next['props']['pageProps']['dehydratedState']['queries']
     except KeyError as e:
@@ -74,8 +167,8 @@ def scrape_meta(pbe=False):
     # Fetch augment refs from first guide page
     print("Fetching augment refs from guide page...")
     guide_url_0 = f"https://lolchess.gg/builder/guide/{all_guide_decks[0]['teamBuilderKey']}?type=guide"
-    r2 = fetch_page(guide_url_0)
-    guide_next = extract_next_data(r2.text, guide_url_0)
+    html2 = fetch_page(guide_url_0)
+    guide_next = extract_next_data(html2, guide_url_0)
     try:
         guide_queries = guide_next['props']['pageProps']['dehydratedState']['queries']
         refs = guide_queries[1]['state']['data']['refs']
@@ -191,10 +284,10 @@ def scrape_meta(pbe=False):
     # Fetch LV.5 champion data (parallel)
     print("Fetching LV.5 champion data from guide pages...")
 
-    def fetch_lv5_champs(deck, champ_refs, headers):
+    def fetch_lv5_champs(deck, champ_refs, headers, allow_browser=False):
         try:
-            r = fetch_page(deck['guide_url'], retries=2)
-            data = extract_next_data(r.text, deck['guide_url'])
+            html = fetch_page(deck['guide_url'], retries=2, allow_browser=allow_browser)
+            data = extract_next_data(html, deck['guide_url'])
             queries = data['props']['pageProps']['dehydratedState']['queries']
             lv5 = queries[0]['state']['data'].get('lv5TeamBuilder', {}) if queries else {}
             champs = []
@@ -213,14 +306,21 @@ def scrape_meta(pbe=False):
             return deck['key'], []
 
     lv5_map = {}
-    with ThreadPoolExecutor(max_workers=8) as executor:
-        futures = {executor.submit(fetch_lv5_champs, d, champ_refs, headers): d['key'] for d in decks}
-        done = 0
-        for future in as_completed(futures):
-            key, champs = future.result()
+    if browser_mode:
+        # Playwright pages must stay on the main thread: fetch sequentially.
+        for i, deck in enumerate(decks):
+            key, champs = fetch_lv5_champs(deck, champ_refs, headers, allow_browser=True)
             lv5_map[key] = champs
-            done += 1
-            print(f"  [{done}/{len(decks)}] {key}: {len(champs)} champs")
+            print(f"  [{i+1}/{len(decks)}] {key}: {len(champs)} champs")
+    else:
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            futures = {executor.submit(fetch_lv5_champs, d, champ_refs, headers): d['key'] for d in decks}
+            done = 0
+            for future in as_completed(futures):
+                key, champs = future.result()
+                lv5_map[key] = champs
+                done += 1
+                print(f"  [{done}/{len(decks)}] {key}: {len(champs)} champs")
 
     for deck in decks:
         deck['lv5_champions'] = lv5_map.get(deck['key'], [])

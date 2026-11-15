@@ -30,7 +30,7 @@ jobs:
           restore-keys: boards-
 
       - name: Install Python dependencies
-        run: pip install requests playwright
+        run: pip install requests playwright curl-cffi
 
       - name: Install Playwright browser + system deps
         run: playwright install chromium --with-deps
