@@ -10,6 +10,35 @@ os.makedirs("data", exist_ok=True)
 os.makedirs("screenshots/boards", exist_ok=True)
 os.makedirs("screenshots/boards_pbe", exist_ok=True)
 
+# Hide anything floating over the board (rotating ads use hashed class names,
+# so select by overlap instead of selectors). Board itself, its contents and
+# its ancestors are never touched.
+HIDE_OVERLAYS_JS = """() => {
+  const board = document.querySelector('.Board');
+  if (!board) return [];
+  const b = board.getBoundingClientRect();
+  const hidden = [];
+  document.querySelectorAll('body *').forEach((el) => {
+    if (el === board || board.contains(el) || el.contains(board)) return;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return;
+    const overlap = r.x < b.x + b.width && r.x + r.width > b.x &&
+                    r.y < b.y + b.height && r.y + r.height > b.y;
+    if (!overlap) return;
+    const cs = getComputedStyle(el);
+    const cls = (typeof el.className === 'string') ? el.className : '';
+    const idc = ((el.id || '') + ' ' + cls).toLowerCase();
+    const positioned = cs.position === 'fixed' || cs.position === 'sticky' || cs.position === 'absolute';
+    const media = /^(iframe|img|video|canvas|embed|object|svg)$/i.test(el.tagName);
+    const adish = /ad|banner|popup|modal|overlay|promo|sponsor|float|toast|cookie|consent|krit|coupang|taboola|outbrain|criteo|adsense|doubleclick|syndication/i.test(idc);
+    if (positioned || media || adish) {
+      el.style.setProperty('display', 'none', 'important');
+      hidden.push(el.tagName + '#' + (el.id || '') + '.' + idc.slice(0, 50));
+    }
+  });
+  return hidden;
+}"""
+
 
 def take_board_screenshots(decks, screenshot_dir):
     board_imgs = {}
@@ -32,6 +61,12 @@ def take_board_screenshots(decks, screenshot_dir):
                     page.wait_for_timeout(1500)
                 board = page.locator(".Board").first
                 if board.count() > 0:
+                    try:
+                        hidden = page.evaluate(HIDE_OVERLAYS_JS)
+                        if hidden:
+                            print(f"    hid {len(hidden)} overlay(s)")
+                    except Exception as e:
+                        print(f"    overlay-hide skipped: {e}")
                     board.screenshot(path=img_path)
                     board_imgs[key] = img_path
                 else:
