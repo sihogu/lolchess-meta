@@ -160,10 +160,13 @@ def deck_row_html(deck, b64_img):
     return f'<div class="deck-row" data-champs="{search_tokens}">{col_board}{col_aug}{col_items}{col_champs}</div>\n'
 
 
-def generate_html(rows_html, pbe=False):
-    title = "TFT 추천 PBE 덱 | 시즌 18" if pbe else "TFT 추천 메타 덱 | 시즌 18"
+def generate_html(rows_html, info, pbe=False):
+    season = f"시즌 {info['season']}" if info.get('season') else None
+    version = None if pbe else info.get('version')
     h1_text = "TFT 추천 PBE 덱" if pbe else "TFT 추천 메타 덱"
-    sub_text = "lolchess.gg PBE 기반 · 시즌 18" if pbe else "lolchess.gg 기반 · 시즌 18 · v18.6"
+    title = " | ".join(filter(None, [h1_text, season]))
+    source = "lolchess.gg PBE 기반" if pbe else "lolchess.gg 기반"
+    sub_text = " · ".join(filter(None, [source, season, version]))
     src_url = "https://lolchess.gg/meta?pbe=true" if pbe else "https://lolchess.gg/meta"
     nav_meta_cls = "nav-tab" if pbe else "nav-tab active"
     nav_pbe_cls = "nav-tab active" if pbe else "nav-tab"
@@ -408,14 +411,16 @@ footer{{
 </html>"""
 
 
-def build_page(decks_file, screenshot_dir, output_file, pbe=False):
+def build_page(decks_file, info_file, screenshot_dir, output_file, pbe=False):
     label = "PBE" if pbe else "메타"
     print(f"\n{'='*50}")
     print(f"Building {label} page from {decks_file}...")
 
     with open(decks_file, encoding="utf-8") as f:
         decks = json.load(f)
-    print(f"Loaded {len(decks)} decks")
+    with open(info_file, encoding="utf-8") as f:
+        info = json.load(f)
+    print(f"Loaded {len(decks)} decks ({info})")
 
     print("Taking board screenshots...")
     board_imgs = take_board_screenshots(decks, screenshot_dir)
@@ -431,11 +436,11 @@ def build_page(decks_file, screenshot_dir, output_file, pbe=False):
     for deck in decks:
         rows_html += deck_row_html(deck, board_b64.get(deck['key']))
 
-    html = generate_html(rows_html, pbe)
+    html = generate_html(rows_html, info, pbe)
     with open(output_file, "w", encoding="utf-8") as f:
         f.write(html)
     print(f"{output_file} 생성 완료 ({len(html):,} bytes / {len(html)//1024//1024} MB)")
 
 
-build_page("data/decks.json", "screenshots/boards", "index.html", pbe=False)
-build_page("data/decks_pbe.json", "screenshots/boards_pbe", "pbe.html", pbe=True)
+build_page("data/decks.json", "data/info.json", "screenshots/boards", "index.html", pbe=False)
+build_page("data/decks_pbe.json", "data/info_pbe.json", "screenshots/boards_pbe", "pbe.html", pbe=True)

@@ -135,6 +135,22 @@ def extract_next_data(html, url):
         raise RuntimeError(f"__NEXT_DATA__ JSON parse failed for {url}: {e}")
 
 
+def extract_season_info(queries):
+    """Read the current season and patch version shown on the meta page.
+
+    Season comes from the champion refs ('set19' -> '19'); the version comes
+    from the guide label ('v19.2b (시즌 19)' -> 'v19.2b'). Missing values are
+    returned as None so the site omits them instead of showing stale ones.
+    """
+    season = re.search(r"\d+", str(queries[0]['state']['data'].get('season') or ''))
+    version = None
+    for guide in queries[3]['state']['data'].get('guides') or []:
+        m = re.match(r"v\d+\.\d+\w*", guide.get('name') or '')
+        if guide.get('key') == 'live' and m:
+            version = m.group(0)
+    return {'season': season.group(0) if season else None, 'version': version}
+
+
 def scrape_meta(pbe=False):
     label = "PBE" if pbe else "메타"
     meta_url = "https://lolchess.gg/meta" + ("?pbe=true" if pbe else "")
@@ -154,6 +170,12 @@ def scrape_meta(pbe=False):
     if len(queries) < 4:
         keys = [q.get('queryKey') for q in queries]
         raise RuntimeError(f"expected >=4 queries in {meta_url}, got {len(queries)}: {keys}")
+
+    info = extract_season_info(queries)
+    print(f"Season info: {info}")
+    info_file = "data/info_pbe.json" if pbe else "data/info.json"
+    with open(info_file, 'w', encoding='utf-8') as f:
+        json.dump(info, f)
 
     champ_refs = {c['key']: c for c in queries[0]['state']['data']['champions']}
     trait_refs = {t['key']: t for t in queries[1]['state']['data']['traits']}
