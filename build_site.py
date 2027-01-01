@@ -97,6 +97,8 @@ def deck_row_html(deck, b64_img):
     champions = deck['champions']
     tag = deck.get('tag', '')
 
+    tier = deck.get('tier') or ''
+    tier_badge = f'<span class="tier-badge tier-{tier.lower()}">{tier}</span>' if tier else ''
     hot_badge = '<span class="hot-badge">HOT</span>' if tag == 'hot' else ''
 
     if b64_img:
@@ -117,7 +119,7 @@ def deck_row_html(deck, b64_img):
         board_content += '</div>'
 
     col_board = f'''<div class="col-board">
-      <div class="deck-name-row">{hot_badge}<a href="{guide_url}" target="_blank" class="deck-name">{name}</a></div>
+      <div class="deck-name-row">{hot_badge}{tier_badge}<a href="{guide_url}" target="_blank" class="deck-name">{name}</a></div>
       {board_content}
     </div>'''
 
@@ -257,6 +259,22 @@ header .src-link:hover{{text-decoration:underline}}
   max-width:420px;
 }}
 .deck-name:hover{{color:#c8924e;text-decoration:underline}}
+.tier-badge{{
+  width:16px;
+  height:16px;
+  line-height:16px;
+  text-align:center;
+  border-radius:4px;
+  background:#9a9aa8;
+  color:#000;
+  font-size:12px;
+  font-weight:600;
+  flex-shrink:0;
+}}
+.tier-badge.tier-s{{background:#f67475}}
+.tier-badge.tier-a{{background:#ffb266}}
+.tier-badge.tier-b{{background:#ffd452}}
+.tier-badge.tier-c{{background:#fff47a}}
 .hot-badge{{
   background:#ff29fa22;
   color:#ff80ff;

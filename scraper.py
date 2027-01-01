@@ -204,14 +204,16 @@ def scrape_meta(pbe=False):
         raise RuntimeError(f"augment refs missing in {guide_url_0}: {e}")
     print(f"Loaded {len(aug_refs)} augment refs")
 
-    # PBE includes all decks; regular skips first (유물별 챔피언 요약)
-    start_idx = 0 if pbe else 1
     decks = []
-    for deck in all_guide_decks[start_idx:]:
+    for deck in all_guide_decks:
+        # Some seasons list a summary entry (유물별 챔피언 요약) that is not a deck
+        if '챔피언 요약' in deck['name']:
+            continue
         key = deck['teamBuilderKey']
         name = deck['name']
         cost = deck.get('cost', 0)
         tag = deck.get('tag', '')
+        tier = deck.get('tier') or ''
         slots = deck['data']['slots']
         augments_keys = deck['data'].get('augments', [])
 
@@ -299,6 +301,7 @@ def scrape_meta(pbe=False):
             'name': name,
             'cost': cost,
             'tag': tag,
+            'tier': tier,
             'guide_url': guide_url,
             'board': board,
             'augments': augments,
